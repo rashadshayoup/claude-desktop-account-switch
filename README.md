@@ -66,17 +66,32 @@ Claude Desktop keeps the Code sidebar index at:
 
 Each account folder can hold more than one organization folder, but usually only one of them
 has sessions. The tool picks, for every account, the organization folder with the most sessions,
-and expects exactly two accounts that have sessions:
+and syncs two accounts that have sessions. Account folders are long IDs, so each account is shown
+with its three most recent session titles. That way you can tell which account is which:
 
-- **Two found:** it uses them and prints which ones.
+```
+Account A: 1a2b...\3c4d... (35 sessions, last used 2026-12-11)
+      - Budget spreadsheet
+      - Weekly report script
+Account B: 5e6f...\7a8b... (39 sessions, last used 2026-12-10)
+      - VPN troubleshooting
+      - Website redesign
+```
+
+- **Two found:** it uses them and shows them as above.
 - **One found:** sign in to the other account in Claude Desktop, open the Code tab once (start a
   session if needed), quit Claude, and run it again.
-- **More than two found:** it lists them with their session counts and last-used dates. Pick two
-  and pass them yourself:
+- **Three or more found:** it shows a numbered list of the accounts, each with its titles, and asks
+  which two to sync (type e.g. `1 3`). Your choice is saved in `accounts.txt` next to `src`. Later
+  runs, including the switch shortcut, use the saved choice without asking. Run
+  `.\src\Sync-ClaudeSessions.ps1 -Reselect` to pick again. You can also skip the picker and name
+  the two yourself:
 
   ```powershell
   .\src\Sync-ClaudeSessions.ps1 -AccountA '<account>\<organization>' -AccountB '<account>\<organization>'
   ```
+
+  `-NoPrompt` never asks: with three or more accounts and no saved choice it lists them and exits.
 
 `-SessionsRoot` overrides the data folder if yours is somewhere else.
 

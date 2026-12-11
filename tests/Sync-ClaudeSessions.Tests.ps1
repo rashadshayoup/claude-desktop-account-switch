@@ -47,6 +47,8 @@ function Invoke-EntryScript {
         [string]$SessionsRoot,
         [switch]$WhatIf,
         [switch]$NoAccounts,
+        [switch]$NoPrompt,
+        [string]$ChoiceFile = '',
         [string]$AccountA = 'a\org',
         [string]$AccountB = 'b\org',
         [string]$GuardProcessName = 'no-such-process-zz9'
@@ -63,6 +65,10 @@ function Invoke-EntryScript {
     }
     $arguments += @('-GuardProcessName', $GuardProcessName)
     if ($WhatIf) { $arguments += '-WhatIf' }
+    if ($NoPrompt) { $arguments += '-NoPrompt' }
+    if (-not [string]::IsNullOrWhiteSpace($ChoiceFile)) {
+        $arguments += @('-ChoiceFile', $ChoiceFile)
+    }
     $childOutput = & powershell @arguments 2>&1
     return [pscustomobject]@{
         ExitCode = $LASTEXITCODE
@@ -310,6 +316,41 @@ Describe 'Sync-ClaudeSessions auto-detect' {
         ($result.Output -match 'Dry run') | Should Be $true
     }
 
+    It 'prints recent session titles for each detected account' {
+        $root = New-EntryRoot -Base $TestDrive
+        $dirA = New-EntryAccountFolder -Root $root -Account 'acc1\orgX'
+        $dirB = New-EntryAccountFolder -Root $root -Account 'acc2\orgY'
+        New-EntryFile -Dir $dirA -Name 'local_same.json' -Content '{"title":"Alpha recognisable"}' |
+            Out-Null
+        New-EntryFile -Dir $dirB -Name 'local_same.json' -Content '{"title":"Beta recognisable"}' |
+            Out-Null
+
+        $result = Invoke-EntryScript -SessionsRoot $root -NoAccounts -WhatIf
+
+        $result.ExitCode | Should Be 0
+        ($result.Output.Contains('Alpha recognisable')) | Should Be $true
+        ($result.Output.Contains('Beta recognisable')) | Should Be $true
+    }
+
+    It 'uses a saved choice for three accounts without prompting' {
+        $root = New-EntryRoot -Base $TestDrive
+        $dir1 = New-EntryAccountFolder -Root $root -Account 'acc1\orgX'
+        $dir2 = New-EntryAccountFolder -Root $root -Account 'acc2\orgY'
+        $dir3 = New-EntryAccountFolder -Root $root -Account 'acc3\orgZ'
+        New-EntryFile -Dir $dir1 -Name 'local_1.json' | Out-Null
+        New-EntryFile -Dir $dir2 -Name 'local_2.json' | Out-Null
+        New-EntryFile -Dir $dir3 -Name 'local_3.json' | Out-Null
+        $choiceFile = Join-Path $TestDrive ('choice-' + [guid]::NewGuid().ToString('N') + '.txt')
+        New-EntryFile -Dir $TestDrive -Name (Split-Path -Leaf $choiceFile) `
+            -Content ("acc1\orgX`nacc2\orgY`n") | Out-Null
+
+        $result = Invoke-EntryScript -SessionsRoot $root -NoAccounts -NoPrompt -WhatIf `
+            -ChoiceFile $choiceFile
+
+        $result.ExitCode | Should Be 0
+        ($result.Output.Contains('saved choice')) | Should Be $true
+    }
+
     It 'exits 1 when only one account has sessions' {
         $root = New-EntryRoot -Base $TestDrive
         $dirA = New-EntryAccountFolder -Root $root -Account 'acc1\orgX'
@@ -330,14 +371,17 @@ Describe 'Sync-ClaudeSessions auto-detect' {
         New-EntryFile -Dir $dir1 -Name 'local_1.json' | Out-Null
         New-EntryFile -Dir $dir2 -Name 'local_2.json' | Out-Null
         New-EntryFile -Dir $dir3 -Name 'local_3.json' | Out-Null
+        $choiceFile = Join-Path $TestDrive ('choice-' + [guid]::NewGuid().ToString('N') + '.txt')
 
-        $result = Invoke-EntryScript -SessionsRoot $root -NoAccounts -WhatIf
+        $result = Invoke-EntryScript -SessionsRoot $root -NoAccounts -NoPrompt -WhatIf `
+            -ChoiceFile $choiceFile
 
         $result.ExitCode | Should Be 1
         ($result.Output.Contains('acc1\orgX')) | Should Be $true
         ($result.Output.Contains('acc2\orgY')) | Should Be $true
         ($result.Output.Contains('acc3\orgZ')) | Should Be $true
         ($result.Output.Contains('-AccountA')) | Should Be $true
+        ($result.Output.Contains('-NoPrompt')) | Should Be $true
     }
 
     It 'exits 1 when only -AccountA is given' {
@@ -351,6 +395,252 @@ Describe 'Sync-ClaudeSessions auto-detect' {
 
         $result.ExitCode | Should Be 1
         ($result.Output.Contains('or neither')) | Should Be $true
+    }
+}
+
+function New-PickerEntry {
+    param([string]$Relative, [int]$Sessions = 1, [datetime]$LastWrite = (Get-Date))
+    return [pscustomobject]@{
+        Relative  = $Relative
+        Sessions  = $Sessions
+        LastWrite = $LastWrite
+    }
+}
+
+Describe 'Get-RecentSessionTitles' {
+    It 'returns the newest titles first, limited to Count, skipping files without a title' {
+        . $script:EntryScript
+        $root = New-EntryRoot -Base $TestDrive
+        $dir = New-EntryAccountFolder -Root $root -Account 'acc1\orgX'
+        $now = Get-Date
+        New-EntryFile -Dir $dir -Name 'local_old.json' -Content '{"title":"Old"}' | Out-Null
+        New-EntryFile -Dir $dir -Name 'local_mid.json' -Content '{"title":"Mid"}' | Out-Null
+        New-EntryFile -Dir $dir -Name 'local_new.json' -Content '{"title":"New"}' | Out-Null
+        New-EntryFile -Dir $dir -Name 'local_blank.json' -Content '{}' | Out-Null
+        (Get-Item -LiteralPath (Join-Path $dir 'local_old.json')).LastWriteTime = $now.AddHours(-3)
+        (Get-Item -LiteralPath (Join-Path $dir 'local_mid.json')).LastWriteTime = $now.AddHours(-2)
+        (Get-Item -LiteralPath (Join-Path $dir 'local_new.json')).LastWriteTime = $now.AddHours(-1)
+        (Get-Item -LiteralPath (Join-Path $dir 'local_blank.json')).LastWriteTime = $now
+
+        $titles = @(Get-RecentSessionTitles -Dir $dir -Count 2)
+
+        ($titles -join ',') | Should Be 'New,Mid'
+    }
+
+    It 'returns an empty array for a missing folder' {
+        . $script:EntryScript
+
+        @(Get-RecentSessionTitles -Dir (Join-Path $TestDrive 'no-such-dir') -Count 3).Count |
+            Should Be 0
+    }
+}
+
+Describe 'Write-AccountSummary' {
+    It 'cuts a long title to 70 characters ending in ...' {
+        . $script:EntryScript
+        $root = New-EntryRoot -Base $TestDrive
+        $dir = New-EntryAccountFolder -Root $root -Account 'acc1\orgX'
+        $long = 'X' * 80
+        New-EntryFile -Dir $dir -Name 'local_1.json' `
+            -Content ('{"title":"' + $long + '"}') | Out-Null
+        $entry = New-PickerEntry -Relative 'acc1\orgX'
+
+        $output = @(Write-AccountSummary -Label 'Account A:' -Entry $entry -SessionsRoot $root 6>&1)
+        $text = ($output | ForEach-Object { $_.ToString() }) -join "`n"
+
+        ($text.Contains(('X' * 67) + '...')) | Should Be $true
+        ($text.Contains('X' * 68)) | Should Be $false
+    }
+}
+
+Describe 'Read-SavedChoice' {
+    It 'returns the first two non-empty trimmed lines' {
+        . $script:EntryScript
+        $path = Join-Path $TestDrive ('choice-' + [guid]::NewGuid().ToString('N') + '.txt')
+        Set-Content -LiteralPath $path -Value @('  acc1\orgX  ', '', 'acc2\orgY', 'extra')
+
+        $saved = @(Read-SavedChoice -Path $path)
+
+        $saved.Count | Should Be 2
+        $saved[0] | Should Be 'acc1\orgX'
+        $saved[1] | Should Be 'acc2\orgY'
+    }
+
+    It 'returns $null for one line and for a missing file' {
+        . $script:EntryScript
+        $oneLine = Join-Path $TestDrive ('choice-' + [guid]::NewGuid().ToString('N') + '.txt')
+        Set-Content -LiteralPath $oneLine -Value @('acc1\orgX')
+        $missing = Join-Path $TestDrive ('choice-' + [guid]::NewGuid().ToString('N') + '.txt')
+
+        ($null -eq (Read-SavedChoice -Path $oneLine)) | Should Be $true
+        ($null -eq (Read-SavedChoice -Path $missing)) | Should Be $true
+    }
+}
+
+Describe 'Select-AccountPair' {
+    # One mock for the whole Describe, in the same scope as the dot-sourced helpers. Re-mocking
+    # inside every It can leave the real wrapper in front of the mock, and a real Read-Host
+    # would block the headless test run.
+    . $script:EntryScript
+    Mock Read-AccountChoice { return $global:pickAnswers.Dequeue() }
+    # Safety net: if the wrapper were ever reached for real, Read-Host must not block the run.
+    Mock Read-Host { return '' }
+
+    It 'returns the picked pair and saves it on valid input 1 3' {
+        $root = New-EntryRoot -Base $TestDrive
+        $entries = @(
+            (New-PickerEntry -Relative 'acc1\orgX'),
+            (New-PickerEntry -Relative 'acc2\orgY'),
+            (New-PickerEntry -Relative 'acc3\orgZ')
+        )
+        $choiceFile = Join-Path $TestDrive ('choice-' + [guid]::NewGuid().ToString('N') + '.txt')
+        $global:pickAnswers = New-Object System.Collections.Queue
+        $global:pickAnswers.Enqueue('1 3')
+
+        $pair = Select-AccountPair -Found $entries -SessionsRoot $root -ChoiceFile $choiceFile
+
+        @($pair).Count | Should Be 2
+        $pair[0] | Should Be 'acc1\orgX'
+        $pair[1] | Should Be 'acc3\orgZ'
+        $lines = @(Get-Content -LiteralPath $choiceFile)
+        $lines.Count | Should Be 2
+        $lines[0] | Should Be 'acc1\orgX'
+        $lines[1] | Should Be 'acc3\orgZ'
+        Assert-MockCalled Read-AccountChoice -Times 1 -Scope It
+    }
+
+    It 'asks again after duplicate numbers and accepts 1,2' {
+        $root = New-EntryRoot -Base $TestDrive
+        $entries = @(
+            (New-PickerEntry -Relative 'acc1\orgX'),
+            (New-PickerEntry -Relative 'acc2\orgY'),
+            (New-PickerEntry -Relative 'acc3\orgZ')
+        )
+        $choiceFile = Join-Path $TestDrive ('choice-' + [guid]::NewGuid().ToString('N') + '.txt')
+        $global:pickAnswers = New-Object System.Collections.Queue
+        $global:pickAnswers.Enqueue('2,2')
+        $global:pickAnswers.Enqueue('1,2')
+
+        $pair = Select-AccountPair -Found $entries -SessionsRoot $root -ChoiceFile $choiceFile
+
+        $pair[0] | Should Be 'acc1\orgX'
+        $pair[1] | Should Be 'acc2\orgY'
+        Assert-MockCalled Read-AccountChoice -Times 2 -Scope It
+    }
+
+    It 'returns $null after three bad inputs and saves nothing' {
+        $root = New-EntryRoot -Base $TestDrive
+        $entries = @(
+            (New-PickerEntry -Relative 'acc1\orgX'),
+            (New-PickerEntry -Relative 'acc2\orgY'),
+            (New-PickerEntry -Relative 'acc3\orgZ')
+        )
+        $choiceFile = Join-Path $TestDrive ('choice-' + [guid]::NewGuid().ToString('N') + '.txt')
+        $global:pickAnswers = New-Object System.Collections.Queue
+        $global:pickAnswers.Enqueue('0 1')
+        $global:pickAnswers.Enqueue('1')
+        $global:pickAnswers.Enqueue('9 10')
+
+        $pair = Select-AccountPair -Found $entries -SessionsRoot $root -ChoiceFile $choiceFile
+
+        ($null -eq $pair) | Should Be $true
+        (Test-Path -LiteralPath $choiceFile) | Should Be $false
+        Assert-MockCalled Read-AccountChoice -Times 3 -Scope It
+    }
+
+    It 'uses a valid saved file without calling Read-AccountChoice' {
+        $root = New-EntryRoot -Base $TestDrive
+        $entries = @(
+            (New-PickerEntry -Relative 'acc1\orgX'),
+            (New-PickerEntry -Relative 'acc2\orgY'),
+            (New-PickerEntry -Relative 'acc3\orgZ')
+        )
+        $choiceFile = Join-Path $TestDrive ('choice-' + [guid]::NewGuid().ToString('N') + '.txt')
+        Set-Content -LiteralPath $choiceFile -Value @('acc1\orgX', 'acc2\orgY')
+        $global:pickAnswers = New-Object System.Collections.Queue
+
+        $pair = Select-AccountPair -Found $entries -SessionsRoot $root -ChoiceFile $choiceFile
+
+        $pair[0] | Should Be 'acc1\orgX'
+        $pair[1] | Should Be 'acc2\orgY'
+        Assert-MockCalled Read-AccountChoice -Times 0 -Scope It
+    }
+
+    It 'asks when the saved file names a missing account' {
+        $root = New-EntryRoot -Base $TestDrive
+        $entries = @(
+            (New-PickerEntry -Relative 'acc1\orgX'),
+            (New-PickerEntry -Relative 'acc2\orgY'),
+            (New-PickerEntry -Relative 'acc3\orgZ')
+        )
+        $choiceFile = Join-Path $TestDrive ('choice-' + [guid]::NewGuid().ToString('N') + '.txt')
+        Set-Content -LiteralPath $choiceFile -Value @('acc1\orgX', 'accX\orgZ')
+        $global:pickAnswers = New-Object System.Collections.Queue
+        $global:pickAnswers.Enqueue('1 3')
+
+        $pair = Select-AccountPair -Found $entries -SessionsRoot $root -ChoiceFile $choiceFile
+
+        $pair[0] | Should Be 'acc1\orgX'
+        $pair[1] | Should Be 'acc3\orgZ'
+        Assert-MockCalled Read-AccountChoice -Times 1 -Scope It
+    }
+
+    It 'asks again with -Reselect even when a valid saved file exists' {
+        $root = New-EntryRoot -Base $TestDrive
+        $entries = @(
+            (New-PickerEntry -Relative 'acc1\orgX'),
+            (New-PickerEntry -Relative 'acc2\orgY'),
+            (New-PickerEntry -Relative 'acc3\orgZ')
+        )
+        $choiceFile = Join-Path $TestDrive ('choice-' + [guid]::NewGuid().ToString('N') + '.txt')
+        Set-Content -LiteralPath $choiceFile -Value @('acc1\orgX', 'acc2\orgY')
+        $global:pickAnswers = New-Object System.Collections.Queue
+        $global:pickAnswers.Enqueue('1 3')
+
+        $pair = Select-AccountPair -Found $entries -SessionsRoot $root -ChoiceFile $choiceFile `
+            -Reselect
+
+        $pair[0] | Should Be 'acc1\orgX'
+        $pair[1] | Should Be 'acc3\orgZ'
+        Assert-MockCalled Read-AccountChoice -Times 1 -Scope It
+    }
+
+    It 'returns $null with -NoPrompt and no saved file, without asking' {
+        $root = New-EntryRoot -Base $TestDrive
+        $entries = @(
+            (New-PickerEntry -Relative 'acc1\orgX'),
+            (New-PickerEntry -Relative 'acc2\orgY'),
+            (New-PickerEntry -Relative 'acc3\orgZ')
+        )
+        $choiceFile = Join-Path $TestDrive ('choice-' + [guid]::NewGuid().ToString('N') + '.txt')
+        $global:pickAnswers = New-Object System.Collections.Queue
+
+        $pair = Select-AccountPair -Found $entries -SessionsRoot $root -ChoiceFile $choiceFile `
+            -NoPrompt
+
+        ($null -eq $pair) | Should Be $true
+        (Test-Path -LiteralPath $choiceFile) | Should Be $false
+        Assert-MockCalled Read-AccountChoice -Times 0 -Scope It
+    }
+
+    It 'returns the pair with -WhatIf but does not write the file' {
+        $root = New-EntryRoot -Base $TestDrive
+        $entries = @(
+            (New-PickerEntry -Relative 'acc1\orgX'),
+            (New-PickerEntry -Relative 'acc2\orgY'),
+            (New-PickerEntry -Relative 'acc3\orgZ')
+        )
+        $choiceFile = Join-Path $TestDrive ('choice-' + [guid]::NewGuid().ToString('N') + '.txt')
+        $global:pickAnswers = New-Object System.Collections.Queue
+        $global:pickAnswers.Enqueue('1 3')
+
+        $pair = Select-AccountPair -Found $entries -SessionsRoot $root -ChoiceFile $choiceFile `
+            -WhatIf
+
+        $pair[0] | Should Be 'acc1\orgX'
+        $pair[1] | Should Be 'acc3\orgZ'
+        (Test-Path -LiteralPath $choiceFile) | Should Be $false
+        Assert-MockCalled Read-AccountChoice -Times 1 -Scope It
     }
 }
 
