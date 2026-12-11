@@ -52,6 +52,41 @@ Describe 'Get-ClaudeProcessGroups' {
     }
 }
 
+Describe 'Get-ClaudeProcess' {
+    It 'leaves out the Claude in Chrome helper' {
+        Mock Get-ChromeHelperId { @(5) }
+        Mock Get-Process {
+            @((New-FakeProcess -Id 5 -Path $script:CliPath), (New-FakeProcess -Id 6 -Path $script:DesktopPath))
+        }
+
+        $result = @(Get-ClaudeProcess)
+
+        $result.Count | Should Be 1
+        $result[0].Id | Should Be 6
+    }
+
+    It 'keeps a real CLI when no helper runs' {
+        Mock Get-ChromeHelperId { @() }
+        Mock Get-Process { @((New-FakeProcess -Id 7 -Path $script:CliPath)) }
+
+        @(Get-ClaudeProcess).Count | Should Be 1
+    }
+}
+
+Describe 'Get-ChromeHelperId' {
+    It 'returns only ids whose command line has --chrome-native-host' {
+        Mock Get-CimInstance {
+            @([pscustomobject]@{ ProcessId = 5; CommandLine = '"C:\u\claude.exe" --chrome-native-host' },
+              [pscustomobject]@{ ProcessId = 7; CommandLine = '"C:\u\claude.exe"' })
+        }
+
+        $ids = @(Get-ChromeHelperId)
+
+        $ids.Count | Should Be 1
+        $ids[0] | Should Be 5
+    }
+}
+
 Describe 'Invoke-ClaudeSwitch' {
     It 'stops before syncing when a CLI is running' {
         Mock Get-ClaudeProcess { [pscustomobject]@{ Id = 7; Path = 'C:\Users\u\.local\bin\claude.exe' } }

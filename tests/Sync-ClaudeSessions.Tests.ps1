@@ -226,6 +226,24 @@ Describe 'Sync-ClaudeSessions dot-sourcing' {
         (Get-EntrySnapshot -Dir $dirB) | Should Be $snapshotB
         (Join-Path $dirB 'local_aaaa.json') | Should Not Exist
     }
+
+    It 'Test-ClaudeRunning ignores the Claude in Chrome helper but not a real process' {
+        $root = New-EntryRoot -Base $TestDrive
+        New-EntryAccountFolder -Root $root -Account 'a\org' | Out-Null
+        New-EntryAccountFolder -Root $root -Account 'b\org' | Out-Null
+        . $script:EntryScript -SessionsRoot $root -AccountA 'a\org' -AccountB 'b\org' `
+            -GuardProcessName 'no-such-process-zz9'
+        Mock Get-CimInstance {
+            @([pscustomobject]@{ ProcessId = 5; CommandLine = 'claude.exe --chrome-native-host' })
+        }
+        Mock Get-Process { @([pscustomobject]@{ Id = 5 }) }
+
+        (Test-ClaudeRunning -Name 'claude') | Should Be $false
+
+        Mock Get-Process { @([pscustomobject]@{ Id = 5 }, [pscustomobject]@{ Id = 9 }) }
+
+        (Test-ClaudeRunning -Name 'claude') | Should Be $true
+    }
 }
 
 Describe 'Find-AccountFolders' {

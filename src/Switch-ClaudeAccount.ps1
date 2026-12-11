@@ -16,7 +16,18 @@ param(
 )
 
 # Thin wrappers: the only places that touch the system. Tests mock these.
-function Get-ClaudeProcess { @(Get-Process -Name 'claude' -ErrorAction SilentlyContinue) }
+function Get-ChromeHelperId {
+    # Ids of the Claude in Chrome helper (claude.exe --chrome-native-host): not a Claude session.
+    @(Get-CimInstance Win32_Process -Filter "Name='claude.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { [string]$_.CommandLine -like '*--chrome-native-host*' } |
+        ForEach-Object { [int]$_.ProcessId })
+}
+
+function Get-ClaudeProcess {
+    $helperIds = @(Get-ChromeHelperId)
+    @(Get-Process -Name 'claude' -ErrorAction SilentlyContinue |
+        Where-Object { $helperIds -notcontains $_.Id })
+}
 
 function Close-ClaudeWindow {
     param($Process)

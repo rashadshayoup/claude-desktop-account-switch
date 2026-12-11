@@ -58,8 +58,14 @@ catch {
 
 function Test-ClaudeRunning {
     # Rule 8: true when a process with this name (Desktop or CLI) is running.
+    # The Claude in Chrome helper (--chrome-native-host) is not a Claude session: ignore it.
     param([string]$Name = 'claude')
-    return [bool](Get-Process -Name $Name -ErrorAction SilentlyContinue)
+    $helperIds = @(Get-CimInstance Win32_Process -Filter ("Name='" + $Name + ".exe'") -ErrorAction SilentlyContinue |
+        Where-Object { [string]$_.CommandLine -like '*--chrome-native-host*' } |
+        ForEach-Object { [int]$_.ProcessId })
+    $running = @(Get-Process -Name $Name -ErrorAction SilentlyContinue |
+        Where-Object { $helperIds -notcontains $_.Id })
+    return ($running.Count -gt 0)
 }
 
 function Get-SessionTitle {
