@@ -18,7 +18,7 @@ jobs:
           Import-Module Pester -RequiredVersion 3.4.0 -Force
           $result = Invoke-Pester .\tests -PassThru
           if ($result.FailedCount -gt 0 -or $result.TotalCount -eq 0) { exit 1 }
-          # Some tests call native commands; don't let their \$LASTEXITCODE fail the step.
+          # Some tests call native commands; don't let their $LASTEXITCODE fail the step.
           exit 0
       - name: PSScriptAnalyzer (errors only)
         shell: powershell
