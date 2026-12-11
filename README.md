@@ -1,5 +1,7 @@
 # claude-desktop-account-switch
 
+[![CI](https://github.com/rashadshayoup/claude-desktop-account-switch/actions/workflows/ci.yml/badge.svg)](https://github.com/rashadshayoup/claude-desktop-account-switch/actions/workflows/ci.yml)
+
 One-click account switching for **Claude Desktop on Windows** that keeps your **Code tab sessions in
 the sidebar of both accounts**.
 
@@ -132,6 +134,8 @@ The tests use Pester 3.4, which ships with Windows PowerShell:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-Pester .\tests"
 ```
+
+CI runs the same tests on `windows-latest` on every push and pull request, together with PSScriptAnalyzer and a gitleaks secret scan.
 
 ## Limitations
 
