@@ -109,8 +109,9 @@ The plain sync is additive and never overwrites anything:
 - With `-WhatIf` nothing is changed; it only prints the plan.
 
 With `-Refresh` (the desktop shortcut uses it), the sync also handles a session that exists in both
-accounts. When one copy has more completed turns, it copies the newer one over the older one. Before
-it does, it saves the older file next to it as `*.bak-<time>`.
+accounts. The copy with the later `lastActivityAt` is the newer one, and it is copied over the older
+one. `completedTurns` is counted separately in each account, so it only breaks a tie when the two
+times are equal or missing. Before it copies, it saves the older file next to it as `*.bak-<time>`.
 
 The session history itself (`%USERPROFILE%\.claude\projects`) is shared by both accounts on the
 same Windows user, so only the sidebar entries need copying.

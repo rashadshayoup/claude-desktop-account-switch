@@ -196,10 +196,33 @@ function Get-SessionCompletedTurns {
     }
 }
 
+function Get-SessionLastActivityAt {
+    # Reads lastActivityAt (epoch ms) from a session JSON file. Missing, unreadable or invalid is 0.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path
+    )
+    Set-StrictMode -Version 2.0
+
+    try {
+        $session = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json
+        if (($null -eq $session) -or (-not $session.PSObject.Properties['lastActivityAt'])) {
+            return [long]0
+        }
+        $value = $session.lastActivityAt
+        if (($value -is [int]) -or ($value -is [long])) { return [long]$value }
+        return [long]0
+    }
+    catch {
+        return [long]0
+    }
+}
+
 function Get-SessionRefreshPlan {
-    # Returns the shared sessions whose two copies differ in completedTurns, as an array of
-    # [pscustomobject]@{ Name; Source; Target; SourceTurns; TargetTurns }, where Source is the
-    # side with strictly more turns. No files are changed.
+    # Returns the shared sessions whose two copies differ, as an array of
+    # [pscustomobject]@{ Name; Source; Target; SourceTurns; TargetTurns }. Source is the side
+    # with the later lastActivityAt. completedTurns is counted per account, so it only decides
+    # when the activity times are equal or missing. No files are changed.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$DirA,
@@ -231,8 +254,16 @@ function Get-SessionRefreshPlan {
 
         $turnsA = Get-SessionCompletedTurns -Path $localA
         $turnsB = Get-SessionCompletedTurns -Path $localB
-        if ($turnsA -eq $turnsB) { continue }
-        if ($turnsA -gt $turnsB) {
+        $activityA = Get-SessionLastActivityAt -Path $localA
+        $activityB = Get-SessionLastActivityAt -Path $localB
+        if ($activityA -ne $activityB) {
+            $aIsNewer = $activityA -gt $activityB
+        }
+        elseif ($turnsA -ne $turnsB) {
+            $aIsNewer = $turnsA -gt $turnsB
+        }
+        else { continue }
+        if ($aIsNewer) {
             $source = $localA
             $target = $localB
             $sourceTurns = $turnsA

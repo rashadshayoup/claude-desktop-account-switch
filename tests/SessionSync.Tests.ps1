@@ -512,6 +512,60 @@ Describe 'Get-SessionRefreshPlan' {
         $plan.Count | Should Be 0
     }
 
+    It 'picks the later lastActivityAt even when that copy has fewer completedTurns' {
+        # The real case: one account kept working today (71 turns), the other copy was older
+        # but had counted more turns (79). The newer chat must win.
+        $root = New-SyncRoot -Base $TestDrive
+        $dirA = New-SyncDir -Root $root -Name 'A'
+        $dirB = New-SyncDir -Root $root -Name 'B'
+        $newA = New-SyncFile -Dir $dirA -Name 'local_ncb.json' `
+            -Content '{"cliSessionId":"today","lastActivityAt":1797427505484,"completedTurns":71}'
+        $oldB = New-SyncFile -Dir $dirB -Name 'local_ncb.json' `
+            -Content '{"cliSessionId":"older","lastActivityAt":1797237766687,"completedTurns":79}'
+
+        $plan = Get-SessionRefreshPlan -DirA $dirA -DirB $dirB
+
+        $plan.Count | Should Be 1
+        $plan[0].Source | Should Be $newA
+        $plan[0].Target | Should Be $oldB
+        $plan[0].SourceTurns | Should Be 71
+        $plan[0].TargetTurns | Should Be 79
+    }
+
+    It 'falls back to completedTurns when lastActivityAt is equal, and skips full ties' {
+        $root = New-SyncRoot -Base $TestDrive
+        $dirA = New-SyncDir -Root $root -Name 'A'
+        $dirB = New-SyncDir -Root $root -Name 'B'
+        New-SyncFile -Dir $dirA -Name 'local_tie.json' `
+            -Content '{"lastActivityAt":1797000000000,"completedTurns":3}' | Out-Null
+        $bTie = New-SyncFile -Dir $dirB -Name 'local_tie.json' `
+            -Content '{"lastActivityAt":1797000000000,"completedTurns":4}'
+        New-SyncFile -Dir $dirA -Name 'local_same.json' `
+            -Content '{"lastActivityAt":1797000000000,"completedTurns":4}' | Out-Null
+        New-SyncFile -Dir $dirB -Name 'local_same.json' `
+            -Content '{"lastActivityAt":1797000000000,"completedTurns":4}' | Out-Null
+
+        $plan = Get-SessionRefreshPlan -DirA $dirA -DirB $dirB
+
+        $plan.Count | Should Be 1
+        $plan[0].Name | Should Be 'local_tie.json'
+        $plan[0].Source | Should Be $bTie
+    }
+
+    It 'prefers the copy that has a lastActivityAt over one that has none' {
+        $root = New-SyncRoot -Base $TestDrive
+        $dirA = New-SyncDir -Root $root -Name 'A'
+        $dirB = New-SyncDir -Root $root -Name 'B'
+        $aDated = New-SyncFile -Dir $dirA -Name 'local_one.json' `
+            -Content '{"lastActivityAt":1797000000000,"completedTurns":1}'
+        New-SyncFile -Dir $dirB -Name 'local_one.json' -Content '{"completedTurns":9}' | Out-Null
+
+        $plan = Get-SessionRefreshPlan -DirA $dirA -DirB $dirB
+
+        $plan.Count | Should Be 1
+        $plan[0].Source | Should Be $aDated
+    }
+
     It 'treats a missing, unreadable or invalid completedTurns as 0' {
         $root = New-SyncRoot -Base $TestDrive
         $dirA = New-SyncDir -Root $root -Name 'A'
