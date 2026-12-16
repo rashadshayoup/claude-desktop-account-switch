@@ -7,7 +7,7 @@
 
   Rules (see also README.md):
   1. Nothing in either folder is overwritten or deleted; each account keeps its own title,
-     archive state and ordering.
+     archive state and ordering. The one exception is -Refresh (below), which backs up first.
   2. local_X.json is copied when the target has neither local_X.json nor deleted_X.
   3. deleted_X is copied when the target has neither deleted_X nor local_X.json.
   4. Both directions are planned from the folders as they were before any copy, so nothing bounces.
@@ -27,6 +27,9 @@
   Ignore the saved choice and show the account picker again.
 .PARAMETER NoPrompt
   Never ask; list the accounts and exit when more than two are found. Useful in tests and scripts.
+.PARAMETER Refresh
+  After the normal sync, copy the newer copy of each shared session over the older one, backing
+  up the older file first. Respects -WhatIf.
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\src\Sync-ClaudeSessions.ps1 -WhatIf
   Finds the data folder and both account folders automatically; prints the plan only.
@@ -42,6 +45,7 @@ param(
     [switch]$Reselect,
     [switch]$NoPrompt,
     [switch]$WhatIf,
+    [switch]$Refresh,
     # Process name the guard looks for. Only tests change it (to a name that never runs).
     [string]$GuardProcessName = 'claude'
 )
@@ -386,6 +390,21 @@ if ($MyInvocation.InvocationName -ne '.') {
 
         Write-Host ('Archived IDs added A -> B: ' + $result.ArchivedAddedToB)
         Write-Host ('Archived IDs added B -> A: ' + $result.ArchivedAddedToA)
+
+        if ($Refresh) {
+            $refreshed = Invoke-SessionRefresh -DirA $dirA -DirB $dirB -WhatIf:$WhatIf
+            if ($refreshed.Count -eq 0) {
+                Write-Host 'No sessions needed a refresh.'
+            }
+            else {
+                $prefix = 'Refreshed'
+                if ($WhatIf) { $prefix = 'Would refresh' }
+                foreach ($item in $refreshed) {
+                    Write-Host ($prefix + ' ' + $item.Name + ': ' + $item.TargetTurns + ' -> ' +
+                        $item.SourceTurns + ' turns')
+                }
+            }
+        }
 
         if ($WhatIf) {
             Write-Host 'Dry run: nothing was changed.'

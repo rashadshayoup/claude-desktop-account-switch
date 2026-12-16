@@ -4,6 +4,7 @@
 .DESCRIPTION
   Exit codes: 0 = synced and reopened; 1 = stopped before syncing (a CLI is running, or Desktop
   would not close); otherwise the sync script's own non-zero exit code (Desktop is still reopened).
+  -Refresh also copies the newer copy of each shared session over the older one (see the sync script).
   Never touches credentials.
 #>
 param(
@@ -11,6 +12,7 @@ param(
     [switch]$Force,
     [switch]$WhatIf,
     [switch]$NoPause,
+    [switch]$Refresh,
     [string]$AppId = 'Claude_pzs8sxrjxfjjc!Claude',
     [string]$SyncScript = (Join-Path $PSScriptRoot 'Sync-ClaudeSessions.ps1')
 )
@@ -43,9 +45,10 @@ function Read-ForceAnswer { Read-Host 'Claude did not close. Force-quit it? (y/N
 
 function Invoke-SyncScript {
     # Run the sync in a child Windows PowerShell so its exit code is observable; same console.
-    param([string]$Path, [switch]$WhatIf)
+    param([string]$Path, [switch]$WhatIf, [switch]$Refresh)
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Path)
     if ($WhatIf) { $arguments += '-WhatIf' }
+    if ($Refresh) { $arguments += '-Refresh' }
     & powershell.exe @arguments | Out-Host
     return [int]$LASTEXITCODE
 }
@@ -87,6 +90,7 @@ function Invoke-ClaudeSwitch {
         [switch]$Force,
         [switch]$WhatIf,
         [switch]$NoPause,
+        [switch]$Refresh,
         [string]$AppId,
         [string]$SyncScript
     )
@@ -132,7 +136,7 @@ function Invoke-ClaudeSwitch {
         }
     }
 
-    $code = Invoke-SyncScript -Path $SyncScript -WhatIf:$WhatIf
+    $code = Invoke-SyncScript -Path $SyncScript -WhatIf:$WhatIf -Refresh:$Refresh
 
     # Reopen Desktop whatever the sync result: the account switch is the next manual step.
     Start-ClaudeDesktop -AppId $AppId
@@ -160,5 +164,5 @@ function Invoke-ClaudeSwitch {
 
 # Dot-sourcing (tests) only defines the helpers above; a normal run does the switch.
 if ($MyInvocation.InvocationName -ne '.') {
-    exit (Invoke-ClaudeSwitch -TimeoutSec $TimeoutSec -Force:$Force -WhatIf:$WhatIf -NoPause:$NoPause -AppId $AppId -SyncScript $SyncScript)
+    exit (Invoke-ClaudeSwitch -TimeoutSec $TimeoutSec -Force:$Force -WhatIf:$WhatIf -NoPause:$NoPause -Refresh:$Refresh -AppId $AppId -SyncScript $SyncScript)
 }

@@ -59,6 +59,17 @@ Describe 'New-SwitchShortcut' {
         $data.WorkingDirectory | Should Be (Split-Path -Parent $fullScriptPath)
     }
 
+    It 'passes -Refresh to the switch script after the script path' {
+        $fakeScript = New-FakeSwitchScript -Base $TestDrive
+        $fullScriptPath = (Resolve-Path -LiteralPath $fakeScript).Path
+        $shortcutPath = Join-Path $TestDrive 'refresh.lnk'
+
+        New-SwitchShortcut -ScriptPath $fakeScript -ShortcutPath $shortcutPath | Out-Null
+        $data = Get-ShortcutData -Path $shortcutPath
+
+        $data.Arguments.EndsWith('-File "' + $fullScriptPath + '" -Refresh') | Should Be $true
+    }
+
     It 'returns 1 and writes no .lnk when the script is missing' {
         $missingScript = Join-Path $TestDrive 'no such folder\Switch-ClaudeAccount.ps1'
         $shortcutPath = Join-Path $TestDrive 'missing script.lnk'

@@ -99,7 +99,7 @@ Account B: 5e6f...\7a8b... (39 sessions, last used 2026-12-10)
 
 ## Sync rules
 
-The sync is additive and never overwrites anything:
+The plain sync is additive and never overwrites anything:
 
 - A session that exists in one account and not the other is copied over.
 - A session you deleted in one account (`deleted_<id>`) is marked deleted in the other too, unless
@@ -107,6 +107,10 @@ The sync is additive and never overwrites anything:
 - A session that is archived in the account it came from is archived in the account it was copied to.
 - Each copy is checked by SHA-256 hash. A file that already exists is never replaced.
 - With `-WhatIf` nothing is changed; it only prints the plan.
+
+With `-Refresh` (the desktop shortcut uses it), the sync also handles a session that exists in both
+accounts. When one copy has more completed turns, it copies the newer one over the older one. Before
+it does, it saves the older file next to it as `*.bak-<time>`.
 
 The session history itself (`%USERPROFILE%\.claude\projects`) is shared by both accounts on the
 same Windows user, so only the sidebar entries need copying.
@@ -123,6 +127,7 @@ same Windows user, so only the sidebar entries need copying.
 `Switch-ClaudeAccount.ps1` accepts:
 
 - `-WhatIf`: dry run of the sync (still closes and reopens Claude)
+- `-Refresh`: also bring the older copy of a shared session up to the newer one (see Sync rules)
 - `-Force`: force-close Claude Desktop without asking if it doesn't close in time
 - `-TimeoutSec 20`: how long to wait for Claude to close
 - `-NoPause`: don't keep the window open at the end

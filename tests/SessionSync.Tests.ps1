@@ -467,3 +467,171 @@ Describe 'Invoke-SessionSync' {
         (@($idxB.archived) -contains 'local_a2') | Should Be $false
     }
 }
+
+Describe 'Get-SessionRefreshPlan' {
+    It 'picks the side with strictly more completedTurns in both directions' {
+        $root = New-SyncRoot -Base $TestDrive
+        $dirA = New-SyncDir -Root $root -Name 'A'
+        $dirB = New-SyncDir -Root $root -Name 'B'
+        $a1 = New-SyncFile -Dir $dirA -Name 'local_one.json' `
+            -Content '{"id":"one","completedTurns":5}'
+        $b1 = New-SyncFile -Dir $dirB -Name 'local_one.json' `
+            -Content '{"id":"one","completedTurns":9}'
+        $a2 = New-SyncFile -Dir $dirA -Name 'local_two.json' `
+            -Content '{"id":"two","completedTurns":12}'
+        $b2 = New-SyncFile -Dir $dirB -Name 'local_two.json' `
+            -Content '{"id":"two","completedTurns":3}'
+
+        $plan = Get-SessionRefreshPlan -DirA $dirA -DirB $dirB
+
+        ($plan -is [array]) | Should Be $true
+        $plan.Count | Should Be 2
+        $plan[0].Name | Should Be 'local_one.json'
+        $plan[0].Source | Should Be $b1
+        $plan[0].Target | Should Be $a1
+        $plan[0].SourceTurns | Should Be 9
+        $plan[0].TargetTurns | Should Be 5
+        $plan[1].Name | Should Be 'local_two.json'
+        $plan[1].Source | Should Be $a2
+        $plan[1].Target | Should Be $b2
+        $plan[1].SourceTurns | Should Be 12
+        $plan[1].TargetTurns | Should Be 3
+    }
+
+    It 'plans nothing when both copies have equal turns' {
+        $root = New-SyncRoot -Base $TestDrive
+        $dirA = New-SyncDir -Root $root -Name 'A'
+        $dirB = New-SyncDir -Root $root -Name 'B'
+        New-SyncFile -Dir $dirA -Name 'local_same.json' `
+            -Content '{"completedTurns":4}' | Out-Null
+        New-SyncFile -Dir $dirB -Name 'local_same.json' `
+            -Content '{"completedTurns":4}' | Out-Null
+
+        $plan = Get-SessionRefreshPlan -DirA $dirA -DirB $dirB
+
+        $plan.Count | Should Be 0
+    }
+
+    It 'treats a missing, unreadable or invalid completedTurns as 0' {
+        $root = New-SyncRoot -Base $TestDrive
+        $dirA = New-SyncDir -Root $root -Name 'A'
+        $dirB = New-SyncDir -Root $root -Name 'B'
+        New-SyncFile -Dir $dirA -Name 'local_missing.json' -Content '{"id":"missing"}' |
+            Out-Null
+        $bMissing = New-SyncFile -Dir $dirB -Name 'local_missing.json' `
+            -Content '{"completedTurns":2}'
+        New-SyncFile -Dir $dirA -Name 'local_broken.json' -Content 'not json' | Out-Null
+        $bBroken = New-SyncFile -Dir $dirB -Name 'local_broken.json' `
+            -Content '{"completedTurns":1}'
+
+        $plan = Get-SessionRefreshPlan -DirA $dirA -DirB $dirB
+
+        $plan.Count | Should Be 2
+        $plan[0].Name | Should Be 'local_broken.json'
+        $plan[0].Source | Should Be $bBroken
+        $plan[0].SourceTurns | Should Be 1
+        $plan[0].TargetTurns | Should Be 0
+        $plan[1].Name | Should Be 'local_missing.json'
+        $plan[1].Source | Should Be $bMissing
+        $plan[1].SourceTurns | Should Be 2
+        $plan[1].TargetTurns | Should Be 0
+    }
+
+    It 'excludes a shared session when either side has its deleted marker' {
+        $root = New-SyncRoot -Base $TestDrive
+        $dirA = New-SyncDir -Root $root -Name 'A'
+        $dirB = New-SyncDir -Root $root -Name 'B'
+        New-SyncFile -Dir $dirA -Name 'local_one.json' -Content '{"completedTurns":1}' |
+            Out-Null
+        New-SyncFile -Dir $dirB -Name 'local_one.json' -Content '{"completedTurns":5}' |
+            Out-Null
+        New-SyncFile -Dir $dirB -Name 'deleted_one' -Content '2026-01-01T00:00:00Z' |
+            Out-Null
+        New-SyncFile -Dir $dirA -Name 'local_two.json' -Content '{"completedTurns":6}' |
+            Out-Null
+        New-SyncFile -Dir $dirB -Name 'local_two.json' -Content '{"completedTurns":2}' |
+            Out-Null
+        New-SyncFile -Dir $dirA -Name 'deleted_two' -Content '2026-01-01T00:00:00Z' |
+            Out-Null
+
+        $plan = Get-SessionRefreshPlan -DirA $dirA -DirB $dirB
+
+        $plan.Count | Should Be 0
+    }
+
+    It 'ignores sessions that exist on only one side' {
+        $root = New-SyncRoot -Base $TestDrive
+        $dirA = New-SyncDir -Root $root -Name 'A'
+        $dirB = New-SyncDir -Root $root -Name 'B'
+        New-SyncFile -Dir $dirA -Name 'local_onlya.json' `
+            -Content '{"completedTurns":8}' | Out-Null
+        New-SyncFile -Dir $dirB -Name 'local_onlyb.json' `
+            -Content '{"completedTurns":9}' | Out-Null
+
+        $plan = Get-SessionRefreshPlan -DirA $dirA -DirB $dirB
+
+        $plan.Count | Should Be 0
+    }
+}
+
+Describe 'Invoke-SessionRefresh' {
+    It 'replaces the older copy, keeps a backup and returns the plan items' {
+        $root = New-SyncRoot -Base $TestDrive
+        $dirA = New-SyncDir -Root $root -Name 'A'
+        $dirB = New-SyncDir -Root $root -Name 'B'
+        $oldA = New-SyncFile -Dir $dirA -Name 'local_shared.json' `
+            -Content '{"id":"shared","title":"Old","completedTurns":2}'
+        $newB = New-SyncFile -Dir $dirB -Name 'local_shared.json' `
+            -Content '{"id":"shared","title":"New","completedTurns":7}'
+
+        $result = Invoke-SessionRefresh -DirA $dirA -DirB $dirB
+
+        $result.Count | Should Be 1
+        $result[0].Name | Should Be 'local_shared.json'
+        $result[0].SourceTurns | Should Be 7
+        $result[0].TargetTurns | Should Be 2
+        (Get-Content -Raw -LiteralPath $oldA) | Should Be (Get-Content -Raw -LiteralPath $newB)
+        $backups = @(Get-ChildItem -LiteralPath $dirA -File -Filter 'local_shared.json.bak-*')
+        $backups.Count | Should Be 1
+        (Get-Content -Raw -LiteralPath $backups[0].FullName) | Should Be '{"id":"shared","title":"Old","completedTurns":2}'
+    }
+
+    It 'changes nothing with -WhatIf but still returns the plan' {
+        $root = New-SyncRoot -Base $TestDrive
+        $dirA = New-SyncDir -Root $root -Name 'A'
+        $dirB = New-SyncDir -Root $root -Name 'B'
+        New-SyncFile -Dir $dirA -Name 'local_shared.json' `
+            -Content '{"completedTurns":1}' | Out-Null
+        New-SyncFile -Dir $dirB -Name 'local_shared.json' `
+            -Content '{"completedTurns":6}' | Out-Null
+        $beforeA = Get-DirSnapshot -Dir $dirA
+        $beforeB = Get-DirSnapshot -Dir $dirB
+
+        $result = Invoke-SessionRefresh -DirA $dirA -DirB $dirB -WhatIf
+
+        $result.Count | Should Be 1
+        (Get-DirSnapshot -Dir $dirA) | Should Be $beforeA
+        (Get-DirSnapshot -Dir $dirB) | Should Be $beforeB
+    }
+
+    It 'never deletes other files in either folder' {
+        $root = New-SyncRoot -Base $TestDrive
+        $dirA = New-SyncDir -Root $root -Name 'A'
+        $dirB = New-SyncDir -Root $root -Name 'B'
+        New-SyncFile -Dir $dirA -Name 'local_shared.json' `
+            -Content '{"completedTurns":1}' | Out-Null
+        New-SyncFile -Dir $dirB -Name 'local_shared.json' `
+            -Content '{"completedTurns":3}' | Out-Null
+        $keepA = New-SyncFile -Dir $dirA -Name 'archived-sessions.idx' `
+            -Content '{"archived":[]}'
+        $keepB = New-SyncFile -Dir $dirB -Name 'local_only.json' -Content '{"id":"only"}'
+        $markerA = New-SyncFile -Dir $dirA -Name 'deleted_other' -Content 'stamp'
+
+        Invoke-SessionRefresh -DirA $dirA -DirB $dirB | Out-Null
+
+        (Get-Content -Raw -LiteralPath $keepA) | Should Be '{"archived":[]}'
+        (Get-Content -Raw -LiteralPath $keepB) | Should Be '{"id":"only"}'
+        (Get-Content -Raw -LiteralPath $markerA) | Should Be 'stamp'
+        (Test-Path -LiteralPath (Join-Path $dirA 'local_only.json')) | Should Be $false
+    }
+}

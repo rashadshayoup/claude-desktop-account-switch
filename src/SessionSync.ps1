@@ -171,6 +171,118 @@ function Add-ArchivedIds {
     return $added.Count
 }
 
+function Get-SessionCompletedTurns {
+    # Reads completedTurns from a session JSON file. Missing, unreadable or invalid counts as 0.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path
+    )
+    Set-StrictMode -Version 2.0
+
+    try {
+        $raw = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop
+        if ([string]::IsNullOrWhiteSpace($raw)) { return 0 }
+        $session = $raw | ConvertFrom-Json
+        if (($null -eq $session) -or (-not $session.PSObject.Properties['completedTurns'])) {
+            return 0
+        }
+        $value = $session.completedTurns
+        if ($null -eq $value) { return 0 }
+        if (($value -is [int]) -or ($value -is [long])) { return [int]$value }
+        return 0
+    }
+    catch {
+        return 0
+    }
+}
+
+function Get-SessionRefreshPlan {
+    # Returns the shared sessions whose two copies differ in completedTurns, as an array of
+    # [pscustomobject]@{ Name; Source; Target; SourceTurns; TargetTurns }, where Source is the
+    # side with strictly more turns. No files are changed.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$DirA,
+        [Parameter(Mandatory)][string]$DirB
+    )
+    Set-StrictMode -Version 2.0
+
+    foreach ($folder in @($DirA, $DirB)) {
+        if (-not (Test-Path -LiteralPath $folder -PathType Container)) {
+            throw "Session sync folder does not exist: '$folder'."
+        }
+    }
+
+    $plan = New-Object System.Collections.ArrayList
+    $filesA = @(Get-ChildItem -LiteralPath $DirA -File -ErrorAction Stop)
+
+    foreach ($fileA in $filesA) {
+        $name = $fileA.Name
+        if ($name -notlike 'local_*.json') { continue }
+
+        $id = $name.Substring('local_'.Length, $name.Length - 'local_'.Length - '.json'.Length)
+        $localA = Join-Path $DirA $name
+        $localB = Join-Path $DirB $name
+        if (-not (Test-Path -LiteralPath $localB -PathType Leaf)) { continue }
+        if ((Test-Path -LiteralPath (Join-Path $DirA ('deleted_' + $id)) -PathType Leaf) -or
+            (Test-Path -LiteralPath (Join-Path $DirB ('deleted_' + $id)) -PathType Leaf)) {
+            continue
+        }
+
+        $turnsA = Get-SessionCompletedTurns -Path $localA
+        $turnsB = Get-SessionCompletedTurns -Path $localB
+        if ($turnsA -eq $turnsB) { continue }
+        if ($turnsA -gt $turnsB) {
+            $source = $localA
+            $target = $localB
+            $sourceTurns = $turnsA
+            $targetTurns = $turnsB
+        }
+        else {
+            $source = $localB
+            $target = $localA
+            $sourceTurns = $turnsB
+            $targetTurns = $turnsA
+        }
+        [void]$plan.Add([pscustomobject]@{
+            Name        = $name
+            Source      = $source
+            Target      = $target
+            SourceTurns = $sourceTurns
+            TargetTurns = $targetTurns
+        })
+    }
+
+    # Comma keeps the array an array (including empty) instead of unrolling to $null.
+    return ,@($plan | Sort-Object -Property Name)
+}
+
+function Invoke-SessionRefresh {
+    # Overwrites each older shared copy with the newer one, after backing the old file up.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$DirA,
+        [Parameter(Mandatory)][string]$DirB,
+        [switch]$WhatIf
+    )
+    Set-StrictMode -Version 2.0
+
+    $plan = Get-SessionRefreshPlan -DirA $DirA -DirB $DirB
+
+    if (-not $WhatIf) {
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        foreach ($item in @($plan)) {
+            Copy-Item -LiteralPath $item.Target -Destination ($item.Target + '.bak-' + $stamp) `
+                -Force -ErrorAction Stop
+            Copy-Item -LiteralPath $item.Source -Destination $item.Target `
+                -Force -ErrorAction Stop
+        }
+    }
+
+    # Comma keeps the array an array (including empty) instead of unrolling to $null.
+    return ,@($plan)
+}
+
 function Invoke-SessionSync {
     # Rule 4: plan both directions before copying, then copy and update both archived indexes.
     [CmdletBinding()]

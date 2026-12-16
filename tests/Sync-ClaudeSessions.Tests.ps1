@@ -46,6 +46,7 @@ function Invoke-EntryScript {
     param(
         [string]$SessionsRoot,
         [switch]$WhatIf,
+        [switch]$Refresh,
         [switch]$NoAccounts,
         [switch]$NoPrompt,
         [string]$ChoiceFile = '',
@@ -65,6 +66,7 @@ function Invoke-EntryScript {
     }
     $arguments += @('-GuardProcessName', $GuardProcessName)
     if ($WhatIf) { $arguments += '-WhatIf' }
+    if ($Refresh) { $arguments += '-Refresh' }
     if ($NoPrompt) { $arguments += '-NoPrompt' }
     if (-not [string]::IsNullOrWhiteSpace($ChoiceFile)) {
         $arguments += @('-ChoiceFile', $ChoiceFile)
@@ -204,6 +206,75 @@ Describe 'Sync-ClaudeSessions real run' {
         $result.ExitCode | Should Be 0
         ($result.Output -match '\[session\] local_broken\.json') | Should Be $true
         (Join-Path $dirB 'local_broken.json') | Should Exist
+    }
+}
+
+Describe 'Sync-ClaudeSessions refresh' {
+    It 'refreshes the older copy when -Refresh is set and backs it up' {
+        $root = New-EntryRoot -Base $TestDrive
+        $dirA = New-EntryAccountFolder -Root $root -Account 'a\org'
+        $dirB = New-EntryAccountFolder -Root $root -Account 'b\org'
+        New-EntryFile -Dir $dirA -Name 'local_shared.json' `
+            -Content '{"title":"Old","completedTurns":2}' | Out-Null
+        New-EntryFile -Dir $dirB -Name 'local_shared.json' `
+            -Content '{"title":"New","completedTurns":7}' | Out-Null
+        New-EntryFile -Dir $dirA -Name 'archived-sessions.idx' `
+            -Content '{"archived":[]}' | Out-Null
+
+        $result = Invoke-EntryScript -SessionsRoot $root -Refresh
+
+        $result.ExitCode | Should Be 0
+        ($result.Output -match 'Refreshed local_shared\.json: 2 -> 7 turns') | Should Be $true
+        ((Get-Content -Raw -LiteralPath (Join-Path $dirA 'local_shared.json')) |
+                ConvertFrom-Json).title | Should Be 'New'
+        $backups = @(Get-ChildItem -LiteralPath $dirA -File `
+                -Filter 'local_shared.json.bak-*')
+        $backups.Count | Should Be 1
+        ((Get-Content -Raw -LiteralPath $backups[0].FullName) |
+                ConvertFrom-Json).title | Should Be 'Old'
+        (Join-Path $dirA 'archived-sessions.idx') | Should Exist
+    }
+
+    It 'prints Would refresh and changes nothing with -Refresh -WhatIf' {
+        $root = New-EntryRoot -Base $TestDrive
+        $dirA = New-EntryAccountFolder -Root $root -Account 'a\org'
+        $dirB = New-EntryAccountFolder -Root $root -Account 'b\org'
+        New-EntryFile -Dir $dirA -Name 'local_shared.json' `
+            -Content '{"title":"Old","completedTurns":2}' | Out-Null
+        New-EntryFile -Dir $dirB -Name 'local_shared.json' `
+            -Content '{"title":"New","completedTurns":7}' | Out-Null
+        $snapshotA = Get-EntrySnapshot -Dir $dirA
+        $snapshotB = Get-EntrySnapshot -Dir $dirB
+
+        $result = Invoke-EntryScript -SessionsRoot $root -Refresh -WhatIf
+
+        $result.ExitCode | Should Be 0
+        ($result.Output -match 'Would refresh local_shared\.json: 2 -> 7 turns') |
+            Should Be $true
+        (Get-EntrySnapshot -Dir $dirA) | Should Be $snapshotA
+        (Get-EntrySnapshot -Dir $dirB) | Should Be $snapshotB
+    }
+
+    It 'reports no refreshes when turns are equal or -Refresh is not given' {
+        $root = New-EntryRoot -Base $TestDrive
+        $dirA = New-EntryAccountFolder -Root $root -Account 'a\org'
+        $dirB = New-EntryAccountFolder -Root $root -Account 'b\org'
+        New-EntryFile -Dir $dirA -Name 'local_same.json' `
+            -Content '{"title":"Same A","completedTurns":4}' | Out-Null
+        New-EntryFile -Dir $dirB -Name 'local_same.json' `
+            -Content '{"title":"Same B","completedTurns":4}' | Out-Null
+
+        $plain = Invoke-EntryScript -SessionsRoot $root
+
+        $plain.ExitCode | Should Be 0
+        ($plain.Output -match 'No sessions needed a refresh\.') | Should Be $false
+
+        $withRefresh = Invoke-EntryScript -SessionsRoot $root -Refresh
+
+        $withRefresh.ExitCode | Should Be 0
+        ($withRefresh.Output -match 'No sessions needed a refresh\.') | Should Be $true
+        ((Get-Content -Raw -LiteralPath (Join-Path $dirA 'local_same.json')) |
+                ConvertFrom-Json).title | Should Be 'Same A'
     }
 }
 
@@ -661,5 +732,3 @@ Describe 'Select-AccountPair' {
         Assert-MockCalled Read-AccountChoice -Times 1 -Scope It
     }
 }
-
-

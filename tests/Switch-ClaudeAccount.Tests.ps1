@@ -217,6 +217,29 @@ Describe 'Invoke-ClaudeSwitch' {
         Assert-MockCalled Invoke-SyncScript -Times 1 -Exactly -Scope It -ParameterFilter { $WhatIf }
     }
 
+    It 'passes -Refresh through to the sync script' {
+        Mock Get-ClaudeProcess { @() }
+        Mock Invoke-SyncScript { 0 }
+        Mock Start-ClaudeDesktop {}
+        Mock Wait-ForExit {}
+
+        $code = Invoke-ClaudeSwitch -TimeoutSec 2 -Refresh -NoPause
+
+        $code | Should Be 0
+        Assert-MockCalled Invoke-SyncScript -Times 1 -Exactly -Scope It -ParameterFilter { $Refresh }
+    }
+
+    It 'does not pass -Refresh when it is not given' {
+        Mock Get-ClaudeProcess { @() }
+        Mock Invoke-SyncScript { 0 }
+        Mock Start-ClaudeDesktop {}
+        Mock Wait-ForExit {}
+
+        $null = Invoke-ClaudeSwitch -TimeoutSec 2 -NoPause
+
+        Assert-MockCalled Invoke-SyncScript -Times 0 -Exactly -Scope It -ParameterFilter { $Refresh }
+    }
+
     It 'waits 8 seconds on success unless -NoPause' {
         Mock Get-ClaudeProcess { @() }
         Mock Invoke-SyncScript { 0 }

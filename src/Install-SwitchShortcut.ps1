@@ -30,9 +30,10 @@ function New-SwitchShortcut {
         $shell = New-Object -ComObject WScript.Shell
         $shortcut = $shell.CreateShortcut($ShortcutPath)
         $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $scriptFullPath + '"'
+        # -Refresh: each switch also brings the older copy of a shared session up to the newer one (backed up first).
+        $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $scriptFullPath + '" -Refresh'
         $shortcut.WorkingDirectory = Split-Path -Parent $scriptFullPath
-        $shortcut.Description = 'Close Claude, sync sessions between accounts, reopen Claude'
+        $shortcut.Description = 'Close Claude, sync and refresh sessions between accounts, reopen Claude'
         $shortcut.IconLocation = "$env:SystemRoot\System32\shell32.dll,238"
         $shortcut.Save()
     }
